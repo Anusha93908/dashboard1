@@ -1,0 +1,149 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>MGIT — Power Quality Dashboard</title>
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <style>
+    body { font-family: Arial, sans-serif; margin:20px; background:#f4f7fb;}
+    .top { display:flex; justify-content:space-between; align-items:center;}
+    .widgets { display:flex; flex-wrap:wrap; gap:20px; margin-top:20px;}
+    .widget { 
+      width:180px; height:180px; border-radius:50%; 
+      display:flex; flex-direction:column; justify-content:center; align-items:center; 
+      box-shadow:0 2px 6px rgba(0,0,0,0.15); 
+      background:#fff;
+      position:relative;
+    }
+    .value { font-size:22px; font-weight:700; }
+    .label { font-size:14px; color:#333; margin-top:8px; text-align:center;}
+    .icon { position:absolute; top:10px; right:10px; font-size:20px; }
+    .charts { margin-top:30px; display:flex; gap:20px; flex-wrap:wrap; }
+    .chartbox { width:48%; min-width:360px; background:#fff; padding:10px; box-shadow:0 2px 6px rgba(0,0,0,0.1); border-radius:8px; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <h2>Mahatma Gandhi Institute of Technology — Power Quality Dashboard</h2>
+    <div id="timestamp"></div>
+  </div>
+
+  <div class="widgets" id="widgets"></div>
+
+  <div class="charts">
+    <div class="chartbox"><canvas id="chartPower"></canvas></div>
+    <div class="chartbox"><canvas id="chartVoltage"></canvas></div>
+    <div class="chartbox"><canvas id="chartCurrent"></canvas></div>
+    <div class="chartbox"><canvas id="chartPF"></canvas></div>
+  </div>
+
+<script>
+const paramList = [
+  "Voltage_V","Current_A","ActivePower_W","ReactivePower_VAR","ApparentPower_VA","PowerFactor","Frequency_Hz",
+  "THD_V_percent","THD_I_percent","Vrms_phaseA_V","Vrms_phaseB_V","Vrms_phaseC_V",
+  "Irms_phaseA_A","Irms_phaseB_A","Irms_phaseC_A","Unbalance_percent","Flicker_Pst",
+  "Energy_kWh","MaxDemand_percent","NeutralCurrent_A"
+];
+
+// icon mapping
+const paramIcons = {
+  "Voltage_V": "<i class='fa-solid fa-bolt'></i>",
+  "Current_A": "<i class='fa-solid fa-plug'></i>",
+  "ActivePower_W": "<i class='fa-solid fa-gauge'></i>",
+  "ReactivePower_VAR": "<i class='fa-solid fa-circle-notch'></i>",
+  "ApparentPower_VA": "<i class='fa-solid fa-cube'></i>",
+  "PowerFactor": "<i class='fa-solid fa-percent'></i>",
+  "Frequency_Hz": "<i class='fa-solid fa-wave-square'></i>",
+  "THD_V_percent": "<i class='fa-solid fa-wave-square'></i>",
+  "THD_I_percent": "<i class='fa-solid fa-wave-square'></i>",
+  "Vrms_phaseA_V": "A⚡",
+  "Vrms_phaseB_V": "B⚡",
+  "Vrms_phaseC_V": "C⚡",
+  "Irms_phaseA_A": "A🔌",
+  "Irms_phaseB_A": "B🔌",
+  "Irms_phaseC_A": "C🔌",
+  "Unbalance_percent": "<i class='fa-solid fa-triangle-exclamation'></i>",
+  "Flicker_Pst": "<i class='fa-solid fa-lightbulb'></i>",
+  "Energy_kWh": "<i class='fa-solid fa-battery-full'></i>",
+  "MaxDemand_percent": "<i class='fa-solid fa-chart-line'></i>",
+  "NeutralCurrent_A": "<i class='fa-solid fa-arrows-left-right'></i>"
+};
+
+const widgetsDiv = document.getElementById('widgets');
+const widgets = {};
+
+// create circular widgets dynamically
+paramList.forEach(p=>{
+  const div = document.createElement('div');
+  div.className = 'widget';
+  div.innerHTML = `
+    <div class="icon">${paramIcons[p] || ""}</div>
+    <div class="value" id="v_${p}">-</div>
+    <div class="label">${p.replace(/_/g,' ')}</div>
+  `;
+  widgetsDiv.appendChild(div);
+  widgets[p] = document.getElementById('v_'+p);
+});
+
+// socket connection
+const socket = io(); // backend must send "newData" events
+socket.on('connect', ()=> console.log('socket connected'));
+
+// chart data
+let timeLabels = [];
+let dataPower = [], dataVoltage = [], dataCurrent = [], dataPF = [];
+
+// chart builder
+function makeChart(ctx,label,color,dataArr) {
+  return new Chart(ctx, {
+    type:'line',
+    data:{labels:timeLabels,datasets:[{label:label,data:dataArr,borderColor:color,fill:false}]},
+    options:{responsive:true,scales:{x:{display:true},y:{display:true}}}
+  });
+}
+
+// build charts
+const chartPower   = makeChart(document.getElementById('chartPower'),"Active Power (W)","blue",dataPower);
+const chartVoltage = makeChart(document.getElementById('chartVoltage'),"Voltage (V)","green",dataVoltage);
+const chartCurrent = makeChart(document.getElementById('chartCurrent'),"Current (A)","red",dataCurrent);
+const chartPF      = makeChart(document.getElementById('chartPF'),"Power Factor","orange",dataPF);
+
+// handle incoming data
+socket.on('newData', (d)=>{
+  const ts = new Date(d.ts*1000 || d.ts || Date.now());
+  document.getElementById('timestamp').innerText = ts.toLocaleString();
+
+  // update widgets
+  paramList.forEach(p=>{
+    if (d[p] !== undefined) {
+      widgets[p].innerText = (typeof d[p] === 'number') ? Number(d[p]).toFixed(3) : d[p];
+    }
+  });
+
+  // push data to charts
+  const label = ts.toLocaleTimeString();
+  timeLabels.push(label);
+  dataPower.push(d.ActivePower_W || 0);
+  dataVoltage.push(d.Voltage_V || 0);
+  dataCurrent.push(d.Current_A || 0);
+  dataPF.push(d.PowerFactor || 0);
+
+  // keep last 100 samples
+  if(timeLabels.length>100){
+    timeLabels.shift();
+    dataPower.shift();
+    dataVoltage.shift();
+    dataCurrent.shift();
+    dataPF.shift();
+  }
+
+  chartPower.update();
+  chartVoltage.update();
+  chartCurrent.update();
+  chartPF.update();
+});
+</script>
+</body>
+</html>
